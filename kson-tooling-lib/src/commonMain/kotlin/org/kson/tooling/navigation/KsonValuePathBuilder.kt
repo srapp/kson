@@ -143,8 +143,7 @@ class KsonValuePathBuilder(
             lastToken = tokenContext.lastToken,
             targetNode = navResult.value,
             isLocationInsideToken = tokenContext.isInsideToken,
-            includePropertyKeys = includePropertyKeys,
-            meaningfulTokens = document.meaningfulTokens
+            includePropertyKeys = includePropertyKeys
         )
     }
 
@@ -179,7 +178,6 @@ class KsonValuePathBuilder(
             targetNode = navResult.value,
             isLocationInsideToken = false,
             includePropertyKeys = false,
-            meaningfulTokens = document.meaningfulTokens
         )
         return caretPath.copy(pointer = enclosingObjectPointer(rootNode, caretPath.pointer))
     }
@@ -263,7 +261,8 @@ class KsonValuePathBuilder(
      * Walks backwards from the colon to find the nearest UNQUOTED_STRING or
      * STRING_CONTENT token, which contains the property key text.
      */
-    private fun findPropertyNameBeforeColon(colonToken: Token, meaningfulTokens: List<Token>): String? {
+    private fun findPropertyNameBeforeColon(colonToken: Token): String? {
+        val meaningfulTokens = document.meaningfulTokens
         val colonIndex = meaningfulTokens.indexOf(colonToken)
         if (colonIndex <= 0) return null
         // Walk backwards to find the key token (skip STRING_CLOSE_QUOTE if present)
@@ -303,10 +302,10 @@ class KsonValuePathBuilder(
     private fun findNearestPrecedingColon(
         lastToken: Token,
         isLocationInsideToken: Boolean,
-        meaningfulTokens: List<Token>
     ): Token? {
         if (lastToken.tokenType == TokenType.COLON) return lastToken
         if (!isLocationInsideToken) return null
+        val meaningfulTokens = document.meaningfulTokens
         val idx = meaningfulTokens.indexOf(lastToken)
         if (idx <= 0) return null
         val prev = meaningfulTokens[idx - 1]
@@ -328,15 +327,14 @@ class KsonValuePathBuilder(
         targetNode: AstNode,
         isLocationInsideToken: Boolean,
         includePropertyKeys: Boolean,
-        meaningfulTokens: List<Token>
     ): CaretPath {
-        val colonToken = lastToken?.let { findNearestPrecedingColon(it, isLocationInsideToken, meaningfulTokens) }
-        val colonPropertyName = colonToken?.let { findPropertyNameBeforeColon(it, meaningfulTokens) }
+        val colonToken = lastToken?.let { findNearestPrecedingColon(it, isLocationInsideToken) }
+        val colonPropertyName = colonToken?.let { findPropertyNameBeforeColon(it) }
 
         // Cases are tried in priority order; each helper returns null when its case does not apply,
         // and the final leaf/as-is case always produces a result.
         afterColonCaretPath(pointer, colonToken, colonPropertyName, targetNode)?.let { return it }
-        propertyKeyCaretPath(pointer, lastToken, targetNode, includePropertyKeys, meaningfulTokens)?.let { return it }
+        propertyKeyCaretPath(pointer, lastToken, targetNode, includePropertyKeys)?.let { return it }
         parentCaretPath(pointer, lastToken, isLocationInsideToken)?.let { return it }
         return leafOrAsIsCaretPath(pointer, lastToken, targetNode, includePropertyKeys)
     }
@@ -374,7 +372,6 @@ class KsonValuePathBuilder(
         lastToken: Token?,
         targetNode: AstNode,
         includePropertyKeys: Boolean,
-        meaningfulTokens: List<Token>
     ): CaretPath? {
         val onPropertyKey = (lastToken?.tokenType == TokenType.UNQUOTED_STRING ||
                         lastToken?.tokenType == TokenType.STRING_OPEN_QUOTE ||
@@ -385,6 +382,7 @@ class KsonValuePathBuilder(
 
         // Extract the property name from the token, processing escapes for quoted keys
         val propertyName = if (lastToken.tokenType == TokenType.STRING_CONTENT) {
+            val meaningfulTokens = document.meaningfulTokens
             val openQuoteTokenIndex = meaningfulTokens.indexOf(lastToken) - 1
             if (openQuoteTokenIndex < 0
                 || meaningfulTokens[openQuoteTokenIndex].tokenType != TokenType.STRING_OPEN_QUOTE) {
