@@ -188,7 +188,7 @@ object KsonTooling {
         } else {
             completions
         }
-        return PropertySnippetBuilder.addSnippetEdits(offered, document, caret, schemaIdLookup)
+        return PropertySnippetBuilder.addSnippetEdits(offered, document, caret, caretPath.pointer, schemaIdLookup)
     }
 
     /**
