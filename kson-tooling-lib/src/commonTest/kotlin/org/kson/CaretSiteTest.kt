@@ -1,30 +1,21 @@
 package org.kson
 
-import org.kson.tooling.navigation.CaretPath
-import org.kson.tooling.navigation.KsonValuePathBuilder
 import org.kson.parser.Coordinates
 import org.kson.parser.Location
 import org.kson.value.navigation.json_pointer.JsonPointer
 import org.kson.tooling.KsonTooling.parse
+import org.kson.tooling.navigation.CaretSite
 import kotlin.test.*
 
 /**
- * Tests for [KsonValuePathBuilder]
+ * Tests for [CaretSite]
  */
-class KsonValuePathBuilderTest {
+class CaretSiteTest {
 
     /**
-     * Helper to test path building at the <caret> position in the document.
-     *
-     * [documentWithCaret] contains a single <caret> marker indicating the cursor position.
-     * [expectedPath] is the expected path result.
-     * [includePropertyKeys] controls whether property keys should be included in the path.
+     * Returns the [CaretSite] at the <caret> position in [documentWithCaret], which contains exactly one <caret> marker
      */
-    private fun assertPathAtCaret(
-        documentWithCaret: String,
-        expectedPath: JsonPointer?,
-        includePropertyKeys: Boolean = true
-    ) {
+    private fun caretSiteIn(documentWithCaret: String): CaretSite? {
         val caretMarker = "<caret>"
         val caretIndex = documentWithCaret.indexOf(caretMarker)
         require(caretIndex >= 0) { "Document must contain $caretMarker marker" }
@@ -37,15 +28,34 @@ class KsonValuePathBuilderTest {
         // Remove caret marker from document
         val document = documentWithCaret.replace(caretMarker, "")
 
-        val actualPath = KsonValuePathBuilder(parse(document), Coordinates(line, column))
-            .buildTreePointerToPosition(includePropertyKeys = includePropertyKeys)
+        return CaretSite.at(parse(document), Coordinates(line, column))
+    }
 
-        assertEquals(expectedPath, actualPath?.pointer, "Path does not match expected value")
+    private fun assertValuePointerAtCaret(
+        documentWithCaret: String,
+        expectedPath: JsonPointer?,
+    ) {
+        assertEquals(
+            expectedPath,
+            caretSiteIn(documentWithCaret)?.valuePointer?.pointer,
+            "Value pointer's path does not match expected value"
+        )
+    }
+
+    private fun assertSlotPointerAtCaret(
+        documentWithCaret: String,
+        expectedPath: JsonPointer?,
+    ) {
+        assertEquals(
+            expectedPath,
+            caretSiteIn(documentWithCaret)?.slot?.pointer?.pointer,
+            "Slot pointer's path does not match expected value"
+        )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_simpleProperty() {
-        assertPathAtCaret(
+    fun testValuePointer_simpleProperty() {
+        assertValuePointerAtCaret(
             """
             name: <caret>John
             age: 30
@@ -55,8 +65,8 @@ class KsonValuePathBuilderTest {
     }
 
     @Test
-    fun testBuildTreePointerToPosition_secondProperty() {
-        assertPathAtCaret(
+    fun testValuePointer_secondProperty() {
+        assertValuePointerAtCaret(
             """
             name: John
             age: <caret>30
@@ -66,8 +76,8 @@ class KsonValuePathBuilderTest {
     }
 
     @Test
-    fun testBuildTreePointerToPosition_nestedProperty() {
-        assertPathAtCaret(
+    fun testValuePointer_nestedProperty() {
+        assertValuePointerAtCaret(
             """
             person:
               name: <caret>Alice
@@ -78,8 +88,8 @@ class KsonValuePathBuilderTest {
     }
 
     @Test
-    fun testBuildTreePointerToPosition_deeplyNestedProperty() {
-        assertPathAtCaret(
+    fun testValuePointer_deeplyNestedProperty() {
+        assertValuePointerAtCaret(
             """
             company:
               address:
@@ -90,8 +100,8 @@ class KsonValuePathBuilderTest {
     }
 
     @Test
-    fun testBuildTreePointerToPosition_arrayItem() {
-        assertPathAtCaret(
+    fun testValuePointer_arrayItem() {
+        assertValuePointerAtCaret(
             """
             tags:
               - <caret>kotlin
@@ -102,529 +112,487 @@ class KsonValuePathBuilderTest {
     }
 
     @Test
-    fun testBuildTreePointerToPosition_freshDashListItem() {
+    fun testSlotPointer_freshDashListItem() {
         // a dash with no value yet opens the list's next item, so the caret targets that index
-        assertPathAtCaret(
+        assertSlotPointerAtCaret(
             """
             tags:
               - kotlin
               - <caret>
             """.trimIndent(),
-            expectedPath = JsonPointer.fromTokens(listOf("tags", "1")),
-            includePropertyKeys = false
+            expectedPath = JsonPointer.fromTokens(listOf("tags", "1"))
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_keyBeingTypedInPlainObject() {
+    fun testSlotPointer_keyBeingTypedInPlainObject() {
         // the colon-less key lands in trailing content, so the path comes from `John` instead
-        assertPathAtCaret(
+        assertSlotPointerAtCaret(
             """
             person:
               name: John
               a<caret>
             """.trimIndent(),
-            expectedPath = JsonPointer.fromTokens(listOf("person")),
-            includePropertyKeys = false
+            expectedPath = JsonPointer.fromTokens(listOf("person"))
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_keyBeingTypedAfterList() {
+    fun testSlotPointer_keyBeingTypedAfterList() {
         // a key can only belong to an object, so the path walks back out of the list above it
-        assertPathAtCaret(
+        assertSlotPointerAtCaret(
             """
             person:
               hobbies:
                 - reading
               a<caret>
             """.trimIndent(),
-            expectedPath = JsonPointer.fromTokens(listOf("person")),
-            includePropertyKeys = false
+            expectedPath = JsonPointer.fromTokens(listOf("person"))
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_keyBeingTypedAfterDelimitedObject() {
+    fun testSlotPointer_keyBeingTypedAfterDelimitedObject() {
         // the `}` ends `inner`, so the key belongs to the object around it, even though the last
         // value in `inner` ends right where the `}` begins
-        assertPathAtCaret(
+        assertSlotPointerAtCaret(
             """
             outer:
               inner: {x: y}
               a<caret>
             """.trimIndent(),
-            expectedPath = JsonPointer.fromTokens(listOf("outer")),
-            includePropertyKeys = false
+            expectedPath = JsonPointer.fromTokens(listOf("outer"))
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_afterDelimitedListItem() {
+    fun testSlotPointer_afterDelimitedListItem() {
         // a closed item leaves the caret in the list, just as `- y` would
-        assertPathAtCaret(
+        assertSlotPointerAtCaret(
             """
             items:
               - {x: y}
             <caret>
             """.trimIndent(),
-            expectedPath = JsonPointer.fromTokens(listOf("items")),
-            includePropertyKeys = false
+            expectedPath = JsonPointer.fromTokens(listOf("items"))
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_afterBracketList() {
+    fun testSlotPointer_afterBracketList() {
         // the `]` ends `a`, so the caret is back in the root object, even though `2` ends right
         // where the `]` begins
-        assertPathAtCaret(
+        assertSlotPointerAtCaret(
             """
             a: [1, 2]
             <caret>
             """.trimIndent(),
-            expectedPath = JsonPointer.ROOT,
-            includePropertyKeys = false
+            expectedPath = JsonPointer.ROOT
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_afterDelimitedDashList() {
+    fun testSlotPointer_afterDelimitedDashList() {
         // likewise the `>` ends `a`, even though `y` ends right where the `>` begins
-        assertPathAtCaret(
+        assertSlotPointerAtCaret(
             """
             a: <- x - y>
             <caret>
             """.trimIndent(),
-            expectedPath = JsonPointer.ROOT,
-            includePropertyKeys = false
+            expectedPath = JsonPointer.ROOT
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_afterEndDashedList() {
+    fun testSlotPointer_afterEndDashedList() {
         // likewise the end-dash ends `a`, even though `y` ends right where the `=` begins
-        assertPathAtCaret(
+        assertSlotPointerAtCaret(
             """
             a:
               - x
               - y=
             <caret>
             """.trimIndent(),
-            expectedPath = JsonPointer.ROOT,
-            includePropertyKeys = false
+            expectedPath = JsonPointer.ROOT
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_afterIgnoredEndDot() {
+    fun testSlotPointer_afterIgnoredEndDot() {
         // an end-dot inside `{}` is ignored, so it ends nothing and the caret is still in `settings`
-        assertPathAtCaret(
+        assertSlotPointerAtCaret(
             "settings: {theme: dark. <caret> }",
-            expectedPath = JsonPointer.fromTokens(listOf("settings")),
-            includePropertyKeys = false
+            expectedPath = JsonPointer.fromTokens(listOf("settings"))
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_afterEmptyValueCloser() {
+    fun testSlotPointer_afterEmptyValueCloser() {
         // past the `}` of `{a: }` the caret is in the object around it, not in the empty value of `a`
-        assertPathAtCaret(
+        assertSlotPointerAtCaret(
             "{x: {a: } <caret> }",
-            expectedPath = JsonPointer.ROOT,
-            includePropertyKeys = false
+            expectedPath = JsonPointer.ROOT
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_afterEmptyValueCloserAndComma_forCompletion() {
+    fun testSlotPointer_afterEmptyValueCloserAndComma_forCompletion() {
         // past the comma after the `}` of an object with an empty value, the caret is in the container around it
-        assertPathAtCaret(
+        assertSlotPointerAtCaret(
             "{\"outer\": {\"x\": },\n<caret>\n}",
-            expectedPath = JsonPointer.ROOT,
-            includePropertyKeys = false
+            expectedPath = JsonPointer.ROOT
         )
-        assertPathAtCaret(
+        assertSlotPointerAtCaret(
             "{\"outer\": {\"x\": },<caret> \"b\": 2}",
-            expectedPath = JsonPointer.ROOT,
-            includePropertyKeys = false
+            expectedPath = JsonPointer.ROOT
         )
-        assertPathAtCaret(
+        assertSlotPointerAtCaret(
             "{\"list\": [{\"k\": },<caret> {}]}",
-            expectedPath = JsonPointer.fromTokens(listOf("list")),
-            includePropertyKeys = false
+            expectedPath = JsonPointer.fromTokens(listOf("list"))
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_afterEmptyValueCloserAndComma_forDefinition() {
+    fun testValuePointer_afterEmptyValueCloserAndComma_forDefinition() {
         // a definition lookup describes the token at the caret, and whitespace past a comma is on none
-        assertPathAtCaret(
+        assertValuePointerAtCaret(
             "{\"outer\": {\"x\": },\n<caret>\n}",
             expectedPath = null
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_afterQuotedValueAndComma_forCompletion() {
+    fun testSlotPointer_afterQuotedValueAndComma_forCompletion() {
         // a quoted string's span ends before its close quote, so the comma starts outside it; the caret past the
         // comma is still in `outer`, as it is after an unquoted value
-        assertPathAtCaret(
+        assertSlotPointerAtCaret(
             "{\"outer\": {\"a\": \"x\",\n<caret>\n}}",
-            expectedPath = JsonPointer.fromTokens(listOf("outer")),
-            includePropertyKeys = false
+            expectedPath = JsonPointer.fromTokens(listOf("outer"))
         )
-        assertPathAtCaret(
+        assertSlotPointerAtCaret(
             "{\"outer\": {\"a\": 1,\n<caret>\n}}",
-            expectedPath = JsonPointer.fromTokens(listOf("outer")),
-            includePropertyKeys = false
+            expectedPath = JsonPointer.fromTokens(listOf("outer"))
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_afterQuotedValueAndComma_forDefinition() {
+    fun testValuePointer_afterQuotedValueAndComma_forDefinition() {
         // whitespace past a comma is on no token, whatever the value before it
-        assertPathAtCaret(
+        assertValuePointerAtCaret(
             "{\"outer\": {\"a\": \"x\",\n<caret>\n}}",
             expectedPath = null
         )
-        assertPathAtCaret(
+        assertValuePointerAtCaret(
             "{\"outer\": {\"a\": 1,\n<caret>\n}}",
             expectedPath = null
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_afterQuotedListItemAndComma() {
+    fun testSlotPointer_afterQuotedListItemAndComma() {
         // likewise the caret past `"red",` is still in the list
-        assertPathAtCaret(
+        assertSlotPointerAtCaret(
             "{\"tags\": [\"red\",\n<caret>\n]}",
-            expectedPath = JsonPointer.fromTokens(listOf("tags")),
-            includePropertyKeys = false
+            expectedPath = JsonPointer.fromTokens(listOf("tags"))
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_rightAfterComma_forCompletion() {
+    fun testSlotPointer_rightAfterComma_forCompletion() {
         // the caret touching the comma's end is past the comma, in `outer`
-        assertPathAtCaret(
+        assertSlotPointerAtCaret(
             "{\"outer\": {\"a\": 1,<caret>\n}}",
-            expectedPath = JsonPointer.fromTokens(listOf("outer")),
-            includePropertyKeys = false
+            expectedPath = JsonPointer.fromTokens(listOf("outer"))
         )
-        assertPathAtCaret(
+        assertSlotPointerAtCaret(
             "{\"outer\": {\"a\": \"x\",<caret>\n}}",
-            expectedPath = JsonPointer.fromTokens(listOf("outer")),
-            includePropertyKeys = false
+            expectedPath = JsonPointer.fromTokens(listOf("outer"))
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_rightAfterComma_forDefinition() {
+    fun testValuePointer_rightAfterComma_forDefinition() {
         // a comma is neither a key nor a value, so a caret at the end of the comma is on no token
-        assertPathAtCaret(
+        assertValuePointerAtCaret(
             "{\"outer\": {\"a\": 1,<caret>\n}}",
             expectedPath = null
         )
-        assertPathAtCaret(
+        assertValuePointerAtCaret(
             "{\"outer\": {\"a\": \"x\",<caret>\n}}",
             expectedPath = null
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_beforeComma_forCompletion() {
+    fun testSlotPointer_beforeComma_forCompletion() {
         // the caret touching the value is still on it, as at `a: tr<caret>` without a comma
-        assertPathAtCaret(
+        assertSlotPointerAtCaret(
             "{\"outer\": {\"a\": tr<caret>,\n}}",
-            expectedPath = JsonPointer.fromTokens(listOf("outer", "a")),
-            includePropertyKeys = false
+            expectedPath = JsonPointer.fromTokens(listOf("outer", "a"))
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_betweenQuotedValueAndComma_forCompletion() {
+    fun testSlotPointer_betweenQuotedValueAndComma_forCompletion() {
         // likewise the caret touching the close quote is on the value, as at `"a": "x"<caret>` without a comma
-        assertPathAtCaret(
-            "{\"outer\": {\"a\": \"x\"<caret>,\n}}",
-            expectedPath = JsonPointer.fromTokens(listOf("outer", "a")),
-            includePropertyKeys = false
-        )
-    }
-
-    @Test
-    fun testBuildTreePointerToPosition_betweenQuotedValueAndComma_forDefinition() {
-        assertPathAtCaret(
+        assertSlotPointerAtCaret(
             "{\"outer\": {\"a\": \"x\"<caret>,\n}}",
             expectedPath = JsonPointer.fromTokens(listOf("outer", "a"))
         )
-        assertPathAtCaret(
+    }
+
+    @Test
+    fun testValuePointer_betweenQuotedValueAndComma_forDefinition() {
+        assertValuePointerAtCaret(
+            "{\"outer\": {\"a\": \"x\"<caret>,\n}}",
+            expectedPath = JsonPointer.fromTokens(listOf("outer", "a"))
+        )
+        assertValuePointerAtCaret(
             "outer:\n  a: 'x'<caret>,\n  b: 1",
             expectedPath = JsonPointer.fromTokens(listOf("outer", "a"))
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_betweenQuotedListItemAndComma() {
-        assertPathAtCaret(
+    fun testValueAndSlot_betweenQuotedListItemAndComma() {
+        assertSlotPointerAtCaret(
             "{\"tags\": [\"red\"<caret>, \"blue\"]}",
-            expectedPath = JsonPointer.fromTokens(listOf("tags", "0")),
-            includePropertyKeys = false
+            expectedPath = JsonPointer.fromTokens(listOf("tags", "0"))
         )
-        assertPathAtCaret(
+        assertValuePointerAtCaret(
             "{\"tags\": [\"red\"<caret>, \"blue\"]}",
             expectedPath = JsonPointer.fromTokens(listOf("tags", "0"))
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_betweenCloserAndComma_forCompletion() {
+    fun testSlotPointer_betweenCloserAndComma_forCompletion() {
         // a closer ends a value, so a caret at the end of the closer is past the value, in the object around the value
-        assertPathAtCaret(
+        assertSlotPointerAtCaret(
             "{\"outer\": {\"x\": 1}<caret>, \"b\": 2}",
-            expectedPath = JsonPointer.ROOT,
-            includePropertyKeys = false
+            expectedPath = JsonPointer.ROOT
         )
-        assertPathAtCaret(
+        assertSlotPointerAtCaret(
             "{\"outer\": [1, 2]<caret>, \"b\": 2}",
-            expectedPath = JsonPointer.ROOT,
-            includePropertyKeys = false
+            expectedPath = JsonPointer.ROOT
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_betweenCloserAndComma_forDefinition() {
+    fun testValuePointer_betweenCloserAndComma_forDefinition() {
         // a caret touching the `}` is past it, as whitespace past the `}` is, so on no token
-        assertPathAtCaret(
+        assertValuePointerAtCaret(
             "{\"outer\": {\"x\": 1}<caret>, \"b\": 2}",
             expectedPath = null
         )
-        assertPathAtCaret(
+        assertValuePointerAtCaret(
             "{\"outer\": {\"x\": 1} <caret>, \"b\": 2}",
             expectedPath = null
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_touchingCloserWithoutComma() {
-        assertPathAtCaret(
+    fun testSlotPointer_touchingCloserWithoutComma() {
+        assertSlotPointerAtCaret(
             "{\"outer\": {\"x\": 1}<caret>\n}",
-            expectedPath = JsonPointer.ROOT,
-            includePropertyKeys = false
+            expectedPath = JsonPointer.ROOT
         )
-        assertPathAtCaret(
+        assertSlotPointerAtCaret(
             "a: [1, 2]<caret>\nb: 3",
-            expectedPath = JsonPointer.ROOT,
-            includePropertyKeys = false
+            expectedPath = JsonPointer.ROOT
         )
-        assertPathAtCaret(
+        assertSlotPointerAtCaret(
             "a: <- x - y><caret>\nb: 3",
-            expectedPath = JsonPointer.ROOT,
-            includePropertyKeys = false
+            expectedPath = JsonPointer.ROOT
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_touchingEmptyValueCloser() {
+    fun testSlotPointer_touchingEmptyValueCloser() {
         // touching the `}` of `{a: }` is past it, in the object around it, not in the empty value of `a`
-        assertPathAtCaret(
+        assertSlotPointerAtCaret(
             "{x: {a: }<caret> }",
-            expectedPath = JsonPointer.ROOT,
-            includePropertyKeys = false
+            expectedPath = JsonPointer.ROOT
         )
-        assertPathAtCaret(
+        assertSlotPointerAtCaret(
             "{\"outer\": {\"x\": }<caret>, \"b\": 2}",
-            expectedPath = JsonPointer.ROOT,
-            includePropertyKeys = false
+            expectedPath = JsonPointer.ROOT
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_touchingEndDotOrEndDash() {
-        assertPathAtCaret(
+    fun testSlotPointer_touchingEndDotOrEndDash() {
+        assertSlotPointerAtCaret(
             "a:\n  x: y.<caret>\nb: 3",
-            expectedPath = JsonPointer.ROOT,
-            includePropertyKeys = false
+            expectedPath = JsonPointer.ROOT
         )
-        assertPathAtCaret(
+        assertSlotPointerAtCaret(
             "a:\n  - x\n  - y=<caret>\nb: 3",
-            expectedPath = JsonPointer.ROOT,
-            includePropertyKeys = false
+            expectedPath = JsonPointer.ROOT
         )
         // an end-dot inside `{}` ends nothing, so past it the caret is still in `settings`
-        assertPathAtCaret(
+        assertSlotPointerAtCaret(
             "settings: {theme: dark.<caret> }",
-            expectedPath = JsonPointer.fromTokens(listOf("settings")),
-            includePropertyKeys = false
+            expectedPath = JsonPointer.fromTokens(listOf("settings"))
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_beforeSpacedComma_forDefinition() {
+    fun testValuePointer_beforeSpacedComma_forDefinition() {
         // whitespace before a comma is on no token, as whitespace past one is
-        assertPathAtCaret(
+        assertValuePointerAtCaret(
             "{\"outer\": {\"a\": 1 <caret>,\n}}",
             expectedPath = null
         )
-        assertPathAtCaret(
+        assertValuePointerAtCaret(
             "{\"outer\": {\"a\": \"x\" <caret>,\n}}",
             expectedPath = null
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_afterValueSpacedFromItsComma() {
-        assertPathAtCaret(
+    fun testSlotPointer_afterValueSpacedFromItsComma() {
+        assertSlotPointerAtCaret(
             "{\"outer\": {\"a\": 1 ,\n<caret>\n}}",
-            expectedPath = JsonPointer.fromTokens(listOf("outer")),
-            includePropertyKeys = false
+            expectedPath = JsonPointer.fromTokens(listOf("outer"))
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_afterCommaBetweenDashListsInBrackets_forCompletion() {
+    fun testSlotPointer_afterCommaBetweenDashListsInBrackets_forCompletion() {
         // `[- 1, - 2]` is a bracket list of two dash lists.  Past the comma the caret is in the bracket list, not in
         // the first dash list
-        assertPathAtCaret(
+        assertSlotPointerAtCaret(
             "{outer: [- 1,<caret> - 2]}",
-            expectedPath = JsonPointer.fromTokens(listOf("outer")),
-            includePropertyKeys = false
+            expectedPath = JsonPointer.fromTokens(listOf("outer"))
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_afterCommaOutsideTree_forCompletion() {
+    fun testSlotPointer_afterCommaOutsideTree_forCompletion() {
         // a comma after an undelimited object is trailing content outside the tree, so the caret is resolved from the
         // token before the comma
-        assertPathAtCaret(
+        assertSlotPointerAtCaret(
             "a:\n  b: 1,\n  <caret>",
-            expectedPath = JsonPointer.fromTokens(listOf("a")),
-            includePropertyKeys = false
+            expectedPath = JsonPointer.fromTokens(listOf("a"))
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_afterCommaBeforeFurtherComma_forCompletion() {
+    fun testSlotPointer_afterCommaBeforeFurtherComma_forCompletion() {
         // extra commas directly after the comma form an error element, so the error element is the node at the
         // comma's end
-        assertPathAtCaret(
+        assertSlotPointerAtCaret(
             "{x: [1,<caret>,, 2]}",
-            expectedPath = JsonPointer.fromTokens(listOf("x", "1")),
-            includePropertyKeys = false
+            expectedPath = JsonPointer.fromTokens(listOf("x", "1"))
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_betweenValueAndCloser_forCompletion() {
+    fun testSlotPointer_betweenValueAndCloser_forCompletion() {
         // the caret is at the `}`, not past it, so it is still on `act`
-        assertPathAtCaret(
+        assertSlotPointerAtCaret(
             "{status: act<caret>}",
-            expectedPath = JsonPointer.fromTokens(listOf("status")),
-            includePropertyKeys = false
+            expectedPath = JsonPointer.fromTokens(listOf("status"))
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_betweenValueAndCloser_forDefinition() {
-        assertPathAtCaret(
+    fun testValuePointer_betweenValueAndCloser_forDefinition() {
+        assertValuePointerAtCaret(
             "{status: act<caret>}",
-            expectedPath = JsonPointer.fromTokens(listOf("status")),
-            includePropertyKeys = true
+            expectedPath = JsonPointer.fromTokens(listOf("status"))
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_betweenColonAndCloser() {
+    fun testValueAndSlot_betweenColonAndCloser() {
         // the caret touching the `}` right after a colon is in that empty value, at any depth
-        assertPathAtCaret(
-            "{a: <caret>}",
-            expectedPath = JsonPointer.fromTokens(listOf("a")),
-            includePropertyKeys = false
-        )
-        assertPathAtCaret(
+        assertSlotPointerAtCaret(
             "{a: <caret>}",
             expectedPath = JsonPointer.fromTokens(listOf("a"))
         )
-        assertPathAtCaret(
-            "{x: {a: <caret>}}",
-            expectedPath = JsonPointer.fromTokens(listOf("x", "a")),
-            includePropertyKeys = false
+        assertValuePointerAtCaret(
+            "{a: <caret>}",
+            expectedPath = JsonPointer.fromTokens(listOf("a"))
         )
-        assertPathAtCaret(
+        assertSlotPointerAtCaret(
+            "{x: {a: <caret>}}",
+            expectedPath = JsonPointer.fromTokens(listOf("x", "a"))
+        )
+        assertValuePointerAtCaret(
             "{x: {a: <caret>}}",
             expectedPath = JsonPointer.fromTokens(listOf("x", "a"))
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_betweenColonAndQuotedValue() {
+    fun testValueAndSlot_betweenColonAndQuotedValue() {
         // the caret just before a value's open quote is in that value
-        assertPathAtCaret(
+        assertSlotPointerAtCaret(
             "{\"a\": <caret>\"x\"}",
-            expectedPath = JsonPointer.fromTokens(listOf("a")),
-            includePropertyKeys = false
+            expectedPath = JsonPointer.fromTokens(listOf("a"))
         )
-        assertPathAtCaret(
+        assertValuePointerAtCaret(
             "{\"a\": <caret>\"x\"}",
             expectedPath = JsonPointer.fromTokens(listOf("a"))
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_betweenColonAndUnreadableValue() {
+    fun testValueAndSlot_betweenColonAndUnreadableValue() {
         // the caret before a value the parser cannot read, here a list without dashes, is still on its property
-        assertPathAtCaret(
+        assertSlotPointerAtCaret(
             "{x: <caret><1>}",
-            expectedPath = JsonPointer.fromTokens(listOf("x")),
-            includePropertyKeys = false
+            expectedPath = JsonPointer.fromTokens(listOf("x"))
         )
-        assertPathAtCaret(
+        assertValuePointerAtCaret(
             "{x: <caret><1>}",
             expectedPath = JsonPointer.fromTokens(listOf("x"))
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_betweenColonAndComma() {
+    fun testSlotPointer_betweenColonAndComma() {
         // a comma is not part of a value, so a caret before the comma is still right after the colon
-        assertPathAtCaret(
+        assertSlotPointerAtCaret(
             "{a: <caret>,}",
-            expectedPath = JsonPointer.fromTokens(listOf("a")),
-            includePropertyKeys = false
+            expectedPath = JsonPointer.fromTokens(listOf("a"))
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_definitionAfterDelimitedObject() {
+    fun testValuePointer_definitionAfterDelimitedObject() {
         // whitespace past the `}` is on no token, so it resolves to neither the object nor `dark` inside it
-        assertPathAtCaret(
+        assertValuePointerAtCaret(
             "settings: {theme: dark} <caret>",
             expectedPath = null
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_definitionAfterBracketList() {
-        assertPathAtCaret(
+    fun testValuePointer_definitionAfterBracketList() {
+        assertValuePointerAtCaret(
             "a: [1, 2] <caret>",
             expectedPath = null
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_definitionOffAToken() {
+    fun testValuePointer_definitionOffAToken() {
         // a definition lookup describes the token at the caret, and a comment, the space after a colon or an empty
         // document holds none
-        assertPathAtCaret("a: x # a <caret>note\nb: y", expectedPath = null)
-        assertPathAtCaret("# a <caret>note\na: x", expectedPath = null)
-        assertPathAtCaret("name: <caret>\nage: 30", expectedPath = null)
-        assertPathAtCaret("<caret>", expectedPath = null)
+        assertValuePointerAtCaret("a: x # a <caret>note\nb: y", expectedPath = null)
+        assertValuePointerAtCaret("# a <caret>note\na: x", expectedPath = null)
+        assertValuePointerAtCaret("name: <caret>\nage: 30", expectedPath = null)
+        assertValuePointerAtCaret("<caret>", expectedPath = null)
     }
 
     @Test
-    fun testBuildTreePointerToPosition_definitionAtKeyBeingTyped() {
+    fun testValuePointer_definitionAtKeyBeingTyped() {
         // only completion knows the caret is mid-keystroke: a definition lookup on content the
         // parser dropped resolves nothing rather than guessing from a token elsewhere
-        assertPathAtCaret(
+        assertValuePointerAtCaret(
             """
             person:
               name: John
@@ -635,8 +603,8 @@ class KsonValuePathBuilderTest {
     }
 
     @Test
-    fun testBuildTreePointerToPosition_nestedArrayItem() {
-        assertPathAtCaret(
+    fun testValuePointer_nestedArrayItem() {
+        assertValuePointerAtCaret(
             """
             users:
               - name: <caret>Alice
@@ -649,30 +617,28 @@ class KsonValuePathBuilderTest {
     }
 
     @Test
-    fun testBuildTreePointerToPosition_afterColon() {
-        assertPathAtCaret(
+    fun testSlotPointer_afterColon() {
+        assertSlotPointerAtCaret(
             """
             name: <caret>
             age: 30
             """.trimIndent(),
-            expectedPath = JsonPointer.fromTokens(listOf("name")),
-            includePropertyKeys = false
+            expectedPath = JsonPointer.fromTokens(listOf("name"))
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_emptyDocument() {
-        assertPathAtCaret(
+    fun testSlotPointer_emptyDocument() {
+        assertSlotPointerAtCaret(
             "<caret>",
-            expectedPath = JsonPointer.ROOT, // Empty document returns root pointer for schema completions
-            includePropertyKeys = false
+            expectedPath = JsonPointer.ROOT // Empty document returns root pointer for schema completions
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_rootLevel() {
+    fun testValuePointer_rootLevel() {
         // When caret is at the start of a line with a property, it returns that property's path
-        assertPathAtCaret(
+        assertValuePointerAtCaret(
             """
             <caret>name: John
             """.trimIndent(),
@@ -682,8 +648,8 @@ class KsonValuePathBuilderTest {
 
 
     @Test
-    fun testBuildTreePointerToPosition_classic_simpleProperty() {
-        assertPathAtCaret(
+    fun testValuePointer_classic_simpleProperty() {
+        assertValuePointerAtCaret(
             """
             {
               "name": "<caret>John",
@@ -695,8 +661,8 @@ class KsonValuePathBuilderTest {
     }
 
     @Test
-    fun testBuildTreePointerToPosition_classic_secondProperty() {
-        assertPathAtCaret(
+    fun testValuePointer_classic_secondProperty() {
+        assertValuePointerAtCaret(
             """
             {
               "name": "John",
@@ -708,8 +674,8 @@ class KsonValuePathBuilderTest {
     }
 
     @Test
-    fun testBuildTreePointerToPosition_classic_nestedProperty() {
-        assertPathAtCaret(
+    fun testValuePointer_classic_nestedProperty() {
+        assertValuePointerAtCaret(
             """
             {
               "person": {
@@ -723,8 +689,8 @@ class KsonValuePathBuilderTest {
     }
 
     @Test
-    fun testBuildTreePointerToPosition_classic_deeplyNestedProperty() {
-        assertPathAtCaret(
+    fun testValuePointer_classic_deeplyNestedProperty() {
+        assertValuePointerAtCaret(
             """
             {
               "company": {
@@ -739,8 +705,8 @@ class KsonValuePathBuilderTest {
     }
 
     @Test
-    fun testBuildTreePointerToPosition_classic_arrayItem() {
-        assertPathAtCaret(
+    fun testValuePointer_classic_arrayItem() {
+        assertValuePointerAtCaret(
             """
             {
               "tags": [
@@ -754,8 +720,8 @@ class KsonValuePathBuilderTest {
     }
 
     @Test
-    fun testBuildTreePointerToPosition_classic_nestedArrayItem() {
-        assertPathAtCaret(
+    fun testValuePointer_classic_nestedArrayItem() {
+        assertValuePointerAtCaret(
             """
             {
               "users": [
@@ -775,31 +741,29 @@ class KsonValuePathBuilderTest {
     }
 
     @Test
-    fun testBuildTreePointerToPosition_classic_afterColon() {
-        assertPathAtCaret(
+    fun testSlotPointer_classic_afterColon() {
+        assertSlotPointerAtCaret(
             """
             {
               "name": <caret>,
               "age": 30
             }
             """.trimIndent(),
-            expectedPath = JsonPointer.fromTokens(listOf("name")),
-            includePropertyKeys = false
+            expectedPath = JsonPointer.fromTokens(listOf("name"))
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_classic_emptyDocument() {
-        assertPathAtCaret(
+    fun testSlotPointer_classic_emptyDocument() {
+        assertSlotPointerAtCaret(
             "<caret>",
-            expectedPath = JsonPointer.ROOT, // Empty document returns root pointer for schema completions
-            includePropertyKeys = false
+            expectedPath = JsonPointer.ROOT // Empty document returns root pointer for schema completions
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_classic_rootLevel() {
-        assertPathAtCaret(
+    fun testValuePointer_classic_rootLevel() {
+        assertValuePointerAtCaret(
             """
             {<caret>
               "name": "John"
@@ -810,8 +774,8 @@ class KsonValuePathBuilderTest {
     }
 
     @Test
-    fun testBuildTreePointerToPosition_classic_multiLevelNesting() {
-        assertPathAtCaret(
+    fun testValuePointer_classic_multiLevelNesting() {
+        assertValuePointerAtCaret(
             """
             {
               "root": {
@@ -828,53 +792,50 @@ class KsonValuePathBuilderTest {
     }
 
     @Test
-    fun testBuildTreePointerToPosition_classic_fixInvalidDocumentWithoutKey() {
-        assertPathAtCaret(
+    fun testSlotPointer_classic_fixInvalidDocumentWithoutKey() {
+        assertSlotPointerAtCaret(
             """
             {
               "key": <caret>
             }
             """.trimIndent(),
-            expectedPath = JsonPointer.fromTokens(listOf("key")),
-            includePropertyKeys = false
+            expectedPath = JsonPointer.fromTokens(listOf("key"))
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_classic_onPropertyKey_forCompletion() {
+    fun testSlotPointer_classic_onPropertyKey_forCompletion() {
         // When cursor is on property key, for completion, path should drop last element (go to parent)
-        assertPathAtCaret(
+        assertSlotPointerAtCaret(
             """
             {
               "user<caret>name": "johndoe"
             }
             """.trimIndent(),
-            expectedPath = JsonPointer.fromTokens(emptyList()), // Drops "username", returns empty (parent of root)
-            includePropertyKeys = false
+            expectedPath = JsonPointer.fromTokens(emptyList()) // Drops "username", returns empty (parent of root)
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_classic_onPropertyKey_forDefinition() {
+    fun testValuePointer_classic_onPropertyKey_forDefinition() {
         // When cursor is on property key, for definition, path should keep the property
-        assertPathAtCaret(
+        assertValuePointerAtCaret(
             """
             {
               "user<caret>name": "johndoe"
             }
             """.trimIndent(),
-            expectedPath = JsonPointer.fromTokens(listOf("username")), // Keeps "username" for definition lookup
-            includePropertyKeys = true
+            expectedPath = JsonPointer.fromTokens(listOf("username")) // Keeps "username" for definition lookup
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_classic_repeatedPropertyName_afterColon() {
+    fun testSlotPointer_classic_repeatedPropertyName_afterColon() {
         // When a property name appears at multiple nesting levels, the path builder
         // should still correctly add the inner property name after its colon.
         // Regression test: previously the string comparison guard against duplicate
         // pointer tokens would false-negative when the same name appeared at both levels.
-        assertPathAtCaret(
+        assertSlotPointerAtCaret(
             """
             {
               "name": {
@@ -882,45 +843,42 @@ class KsonValuePathBuilderTest {
               }
             }
             """.trimIndent(),
-            expectedPath = JsonPointer.fromTokens(listOf("name", "name")),
-            includePropertyKeys = false
+            expectedPath = JsonPointer.fromTokens(listOf("name", "name"))
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_classic_escapedPropertyKey_afterColon() {
+    fun testSlotPointer_classic_escapedPropertyKey_afterColon() {
         // Property key with escape sequences — the path should use the processed
         // (unescaped) key, matching what the AST walker produces.
-        assertPathAtCaret(
+        assertSlotPointerAtCaret(
             """
             {
               "key\twith\ttabs": <caret>
             }
             """.trimIndent(),
-            expectedPath = JsonPointer.fromTokens(listOf("key\twith\ttabs")),
-            includePropertyKeys = false
+            expectedPath = JsonPointer.fromTokens(listOf("key\twith\ttabs"))
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_classic_escapedPropertyKey_onKey() {
+    fun testValuePointer_classic_escapedPropertyKey_onKey() {
         // Cursor on a quoted key with escapes — definition lookup should use processed name
-        assertPathAtCaret(
+        assertValuePointerAtCaret(
             """
             {
               "key<caret>\twith\ttabs": "value"
             }
             """.trimIndent(),
-            expectedPath = JsonPointer.fromTokens(listOf("key\twith\ttabs")),
-            includePropertyKeys = true
+            expectedPath = JsonPointer.fromTokens(listOf("key\twith\ttabs"))
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_classic_quoteEscapedPropertyKey_afterColon() {
+    fun testSlotPointer_classic_quoteEscapedPropertyKey_afterColon() {
         // A key may only escape the quote that delimits it, so `\'` is processed in the single-quoted
         // key but kept as an invalid escape in the double-quoted one
-        assertPathAtCaret(
+        assertSlotPointerAtCaret(
             """
             {
               'it\'s': {
@@ -928,29 +886,26 @@ class KsonValuePathBuilderTest {
               }
             }
             """.trimIndent(),
-            expectedPath = JsonPointer.fromTokens(listOf("it's", "it\\'s")),
-            includePropertyKeys = false
+            expectedPath = JsonPointer.fromTokens(listOf("it's", "it\\'s"))
         )
     }
 
     @Test
-    fun testBuildTreePointerToPosition_classic_quoteEscapedPropertyKey_onKey() {
+    fun testValuePointer_classic_quoteEscapedPropertyKey_onKey() {
         // Cursor on a double-quoted key with an invalid `\'` escape does not process the invalid escape
-        assertPathAtCaret(
+        assertValuePointerAtCaret(
             """
             {
               "it<caret>\'s": "value"
             }
             """.trimIndent(),
-            expectedPath = JsonPointer.fromTokens(listOf("it\\'s")),
-            includePropertyKeys = true
+            expectedPath = JsonPointer.fromTokens(listOf("it\\'s"))
         )
     }
 
     /**
-     * Helper to test the completion placeholder span ([CaretPath.placeholderLocation]) at the
-     * <caret> position. The placeholder is only populated for completion (includePropertyKeys =
-     * false), so that is the mode asserted here.
+     * Helper to test the slot's placeholder span ([CaretSite.Placeholder.location]) at the
+     * <caret> position.
      *
      * [expectedPlaceholderText], when non-null, is the exact source substring the placeholder must
      * span; a placeholder is the value the caret is authoring, so the occurrence looked for is the
@@ -972,9 +927,8 @@ class KsonValuePathBuilderTest {
         // Remove caret marker from document
         val document = documentWithCaret.replace(caretMarker, "")
 
-        val caretPath: CaretPath? = KsonValuePathBuilder(parse(document), Coordinates(line, column))
-            .buildCaretPath(includePropertyKeys = false)
-        val placeholder = caretPath?.placeholderLocation
+        val slot = CaretSite.at(parse(document), Coordinates(line, column))?.slot
+        val placeholder = slot?.placeholder?.location
 
         val expected = expectedPlaceholderText?.let { text ->
             val start = document.lastIndexOf(text, caretIndex)
@@ -995,7 +949,7 @@ class KsonValuePathBuilderTest {
     }
 
     @Test
-    fun testBuildCaretPath_placeholder_scalarCaretInside() {
+    fun testPlaceholder_scalarCaretInside() {
         // The caret sits inside a scalar value, so that scalar's own span is the placeholder.
         assertPlaceholderAtCaret(
             """
@@ -1007,7 +961,7 @@ class KsonValuePathBuilderTest {
     }
 
     @Test
-    fun testBuildCaretPath_placeholder_quotedScalarExcludesQuotes() {
+    fun testPlaceholder_quotedScalarExcludesQuotes() {
         // For a quoted string the placeholder spans the content, not the surrounding quotes.
         assertPlaceholderAtCaret(
             """
@@ -1018,7 +972,7 @@ class KsonValuePathBuilderTest {
     }
 
     @Test
-    fun testBuildCaretPath_placeholder_scalarCaretAtCloser() {
+    fun testPlaceholder_scalarCaretAtCloser() {
         // A caret at the `}` that ends a scalar, not past it, is still authoring that scalar.
         assertPlaceholderAtCaret(
             "{status: act<caret>}",
@@ -1027,7 +981,7 @@ class KsonValuePathBuilderTest {
     }
 
     @Test
-    fun testBuildCaretPath_placeholder_freshDashListItem() {
+    fun testPlaceholder_freshDashListItem() {
         assertPlaceholderAtCaret(
             """
             items:
@@ -1038,7 +992,7 @@ class KsonValuePathBuilderTest {
     }
 
     @Test
-    fun testBuildCaretPath_placeholder_freshDashListItemAfterCommittedItem() {
+    fun testPlaceholder_freshDashListItemAfterCommittedItem() {
         assertPlaceholderAtCaret(
             """
             items:
@@ -1050,7 +1004,7 @@ class KsonValuePathBuilderTest {
     }
 
     @Test
-    fun testBuildCaretPath_placeholder_insideListLiteralIsNull() {
+    fun testPlaceholder_insideListLiteralIsNull() {
         // A list literal is a committed structural choice whose own type must still narrow, so it
         // contributes no placeholder.
         assertPlaceholderAtCaret(
@@ -1062,7 +1016,7 @@ class KsonValuePathBuilderTest {
     }
 
     @Test
-    fun testBuildCaretPath_placeholder_onListLiteralIsNull() {
+    fun testPlaceholder_onListLiteralIsNull() {
         // Same when the caret is on the list literal's opening bracket rather than inside it.
         assertPlaceholderAtCaret(
             """
@@ -1073,7 +1027,7 @@ class KsonValuePathBuilderTest {
     }
 
     @Test
-    fun testBuildCaretPath_placeholder_propertyNameLineIsNull() {
+    fun testPlaceholder_propertyNameLineIsNull() {
         // A fresh property-name line follows a committed sibling's last token (not a dash), so there
         // is no placeholder and the committed sibling still narrows.
         assertPlaceholderAtCaret(

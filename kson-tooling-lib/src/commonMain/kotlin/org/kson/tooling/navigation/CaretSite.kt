@@ -22,15 +22,67 @@ internal fun Coordinates.isAtOrAfter(other: Coordinates): Boolean =
     line > other.line || (line == other.line && column >= other.column)
 
 /**
- * Context information about the token at the caret.
- *
- * @param lastToken The last token, other than a comma, that starts at or before the caret
- * @param isInsideToken Whether the caret is inside the token rather than past it
+ * A caret's position in a document's tree, as two pointers: the value the caret is on ([valuePointer]) and the [Slot]
+ * it's editing.
  */
-private data class TokenContext(
-    val lastToken: Token?,
-    val isInsideToken: Boolean
-)
+internal data class CaretSite(
+    /**
+     * A pointer to the existing value the caret is on, or null when the caret isn't on a token (whitespace, a
+     * comment, at a comma, or past a closer).  A key resolves to its property: `na<caret>me: John` and
+     * `name: Jo<caret>hn` both give `/name`.
+     */
+    val valuePointer: TreePointer<AstNode>?,
+    val slot: Slot
+) {
+    /**
+     * What the caret is editing, either:
+     * - a value it's writing (`key: <caret>` gives `/key`)
+     * - a container it's adding a member to (`{a: 1, <caret>}` gives the object)
+     *
+     * The pointer may point to a value that isn't in the document yet, like `/key` above.
+     */
+    data class Slot(
+        val pointer: TreePointer<AstNode>,
+        /**
+         * The value the caret is writing, when the slot already has one: `name: Jo<caret>hn` has `John`. Null when the
+         * slot has nothing yet (`key: <caret>`) or is a container (`{a: 1, <caret>}`, `value: [<caret>]`).
+         */
+        val placeholder: Placeholder?
+    )
+
+    /**
+     * The value the caret is writing, which may be unfinished
+     */
+    data class Placeholder(
+        /** Where the value is in the document */
+        val location: Location,
+        /**
+         * Whether the value is a quoted string and the caret is past its closing quote: true for
+         * `key: 'value'<caret>`, false for `key: 'val<caret>ue'` and for unquoted values.
+         */
+        val caretPastCloseQuote: Boolean
+    )
+
+    companion object {
+        /**
+         * The site of [caret] in [document], or null when the document isn't blank but nothing in it parses.
+         */
+        fun at(document: ToolingDocument, caret: Coordinates): CaretSite? {
+            val resolver = CaretResolver(document, caret)
+            val completion = resolver.buildCaretPath(includePropertyKeys = false) ?: return null
+            val lookup = resolver.buildCaretPath(includePropertyKeys = true)
+            return CaretSite(
+                valuePointer = lookup?.pointer,
+                slot = Slot(
+                    pointer = completion.pointer,
+                    placeholder = completion.placeholderLocation?.let {
+                        Placeholder(it, completion.caretPastValueToken)
+                    }
+                ),
+            )
+        }
+    }
+}
 
 /** The tokens that end a container: its closing delimiter, or the end-dot or end-dash of an undelimited one */
 private val CONTAINER_CLOSERS = setOf(
@@ -58,14 +110,14 @@ private val CONTAINER_CLOSERS = setOf(
  * still authoring — mid-typing is the common completion trigger and clients prefix-filter — so it
  * never sets this flag.
  */
-data class CaretPath(
+private data class CaretPath(
     val pointer: TreePointer<AstNode>,
     val placeholderLocation: Location?,
     val caretPastValueToken: Boolean = false
 )
 
 /**
- * Resolves a caret in a KSON document to a JSON Pointer from the document root.
+ * The logic behind [CaretSite.at]: resolves a caret to a JSON Pointer from the document's root.
  *
  * Operates entirely on a pre-parsed [ToolingDocument] — no re-parsing is performed.
  * Token-context analysis uses the document's [ToolingDocument.meaningfulTokens]
@@ -87,22 +139,19 @@ data class CaretPath(
  * @param document The pre-parsed KSON document
  * @param caret The caret coordinates (zero-based line and column)
  */
-class KsonValuePathBuilder(
+private class CaretResolver(
     private val document: ToolingDocument,
     private val caret: Coordinates
 ) {
+    /** The last meaningful token, other than a comma, that starts at or before the caret */
+    private val lastToken = meaningfulTokensUpToCaret().lastOrNull()
 
-    /**
-     * Builds a JSON Pointer from the document root to the value at the caret.
-     *
-     * @param includePropertyKeys True for a definition or hover lookup: the caret must be inside a token, and a
-     *   property key resolves to its property rather than to the object holding it.  False for completion, which
-     *   resolves a caret anywhere.  Default is true.
-     * @return A [TreePointer] through the document's AST from root to target, or null if the document is
-     *         completely unparseable or a definition or hover lookup finds the caret on no token in the tree
-     */
-    fun buildTreePointerToPosition(includePropertyKeys: Boolean = true): TreePointer<AstNode>? =
-        buildCaretPath(includePropertyKeys)?.pointer
+    /** Whether the caret is inside [lastToken] rather than past it */
+    private val isInsideToken = isCaretInsideToken(lastToken)
+
+    /** The tree node [lastToken] belongs to, or null when there's no tree, no token, or the token is outside the tree */
+    private val navResult =
+        document.rootAstNode?.let { root -> lastToken?.let { navigateFromToken(root, it, isInsideToken) } }
 
     /**
      * Resolves the caret position into a [CaretPath]: the pointer to the target value plus
@@ -122,27 +171,23 @@ class KsonValuePathBuilder(
      * @return The resolved [CaretPath], or null if the document is completely unparseable or a
      *   definition/hover lookup finds the caret on no token in the tree
      */
-    fun buildCaretPath(includePropertyKeys: Boolean = true): CaretPath? {
-        // Analyze token context using meaningful (non-whitespace) tokens
-        val tokenContext = analyzeTokenContext()
-        if (includePropertyKeys && !tokenContext.isInsideToken) return null
+    fun buildCaretPath(includePropertyKeys: Boolean): CaretPath? {
+        if (includePropertyKeys && !isInsideToken) return null
 
         val rootNode = document.rootAstNode
             ?: return if (document.content.isBlank()) CaretPath(TreePointer(JsonPointer.ROOT), null) else null
 
-        afterCommaCaretPath(rootNode, tokenContext.lastToken)?.let { return it }
+        afterCommaCaretPath(rootNode)?.let { return it }
 
-        // Navigate to the target node and build the path via the AST walker.  A caret with no token at
-        // or before it sits before the tree, which starts at its first meaningful token.
-        val navResult = tokenContext.lastToken?.let { navigateFromToken(rootNode, it, tokenContext.isInsideToken) }
-            ?: return if (includePropertyKeys) null else caretOutsideTreePath(rootNode)
+        // If there's no node for the caret's token, then the caret is either before the tree or past the tree's end
+        if (navResult == null) return if (includePropertyKeys) null else caretOutsideTreePath(rootNode)
 
         // Adjust the path based on token context (colon handling, boundary checks)
         return adjustPathForLocationContext(
             pointer = navResult.pointerFromRoot,
-            lastToken = tokenContext.lastToken,
+            lastToken = lastToken,
             targetNode = navResult.value,
-            isLocationInsideToken = tokenContext.isInsideToken,
+            isLocationInsideToken = isInsideToken,
             includePropertyKeys = includePropertyKeys
         )
     }
@@ -152,7 +197,7 @@ class KsonValuePathBuilder(
      * comma directly after the first is an error element, and the error element is the target.
      * Returns null when the caret is not in this position, or when the comma is outside the tree.
      */
-    private fun afterCommaCaretPath(rootNode: AstNode, lastToken: Token?): CaretPath? {
+    private fun afterCommaCaretPath(rootNode: AstNode): CaretPath? {
         val tokens = document.meaningfulTokens
         val comma = lastToken?.let { tokens.getOrNull(tokens.indexOf(it) + 1) }
             ?.takeIf { it.tokenType == TokenType.COMMA && caret.isAtOrAfter(it.lexeme.location.end) }
@@ -199,18 +244,6 @@ class KsonValuePathBuilder(
     private fun namesAList(rootNode: AstNode, pointer: TreePointer<AstNode>): Boolean {
         val node = AstNodeWalker.navigate(rootNode, pointer) ?: return false
         return AstNodeWalker.getChildren(node) is NodeChildren.Array
-    }
-
-    /**
-     * Analyzes the token context at the caret.
-     *
-     * Determines which token (if any) is at or before the caret,
-     * and whether the caret is inside that token or past it.
-     */
-    private fun analyzeTokenContext(): TokenContext {
-        val lastToken = meaningfulTokensUpToCaret().lastOrNull()
-        val isInsideToken = isCaretInsideToken(lastToken)
-        return TokenContext(lastToken, isInsideToken)
     }
 
     /**
